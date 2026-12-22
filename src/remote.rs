@@ -201,7 +201,7 @@ impl Remote {
         let (mut tx, mut rx) = self.open(device, "tcp", json!({})).await?;
         let (stdin, stdout) = (tokio::io::stdin(), tokio::io::stdout());
         // Whoever closes stdin may still be waiting for the last bytes, or for the reason.
-        let linger = Duration::from_secs(1);
+        let linger = Duration::from_secs(5);
         match pump(&mut tx, &mut rx, stdin, stdout, linger).await? {
             Some(v) => verdict(&v),
             None => Ok(()),

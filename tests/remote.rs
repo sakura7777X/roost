@@ -230,6 +230,13 @@ fn asking_approving_and_giving_back() {
     );
 }
 
+/// Whether the program behind `SLOW` is running; nothing else here uses it.
+#[cfg(windows)]
+fn pinging() -> bool {
+    let out = std::process::Command::new("tasklist").output().unwrap();
+    String::from_utf8_lossy(&out.stdout).contains("PING.EXE")
+}
+
 /// The same ground on Windows, where commands go to cmd.exe.
 #[cfg(windows)]
 #[test]
@@ -245,17 +252,21 @@ fn commands_run_on_windows_too() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("oops"));
     let out = run(&["exec", "mia", "--timeout", "1", "--", SLOW]);
     assert_eq!(out.status.code(), Some(124));
+    eventually("the late command is gone", 3, || (!pinging()).then_some(()));
+    let out = run(&["exec", "mia", "--", r#"echo "a & b" 100%% !x! ^& c"#]);
+    assert_eq!(printed(out), r#""a & b" 100%% !x! & c"#);
     assert!(site.admin(&["ps", "mia"])["count"].as_u64().unwrap() > 0);
-    // Cutting a session ends it here at once, even if cmd.exe's own children linger.
+    // Cutting a session ends what it started, not only the cmd.exe around it.
     let mut child = site
         .server()
         .args(["exec", "mia", "--", SLOW])
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    thread::sleep(Duration::from_secs(2));
+    eventually("the command runs", 10, || pinging().then_some(()));
     site.run("mia", &["policy", "remote", "off"]);
     eventually("the session is cut", 5, || child.try_wait().unwrap());
+    eventually("the processes are gone", 3, || (!pinging()).then_some(()));
     assert!(failure(run(&["exec", "mia", "--", "echo"])).contains("本机开关关着"));
 }
 

@@ -247,16 +247,17 @@ fn files_from_people_arrive_unverified() {
 #[test]
 fn what_cannot_be_sent_is_refused_up_front() {
     let site = site();
-    let huge = fs::File::create(site.path("huge.bin")).unwrap();
-    huge.set_len(60_000_000_000).unwrap();
-    assert!(
-        site.fails("kai", &["put", "huge.bin"])
-            .contains("超过单个文件 50 GB 的上限")
-    );
     sample(&site, "empty.bin", 0);
     assert!(site.fails("kai", &["put", "empty.bin"]).contains("空文件"));
     #[cfg(unix)]
     {
+        // Takes no room here; Windows would set it all aside.
+        let huge = fs::File::create(site.path("huge.bin")).unwrap();
+        huge.set_len(60_000_000_000).unwrap();
+        assert!(
+            site.fails("kai", &["put", "huge.bin"])
+                .contains("超过单个文件 50 GB 的上限")
+        );
         sample(&site, "a:b.bin", 10);
         assert!(
             site.fails("kai", &["put", "a:b.bin"])

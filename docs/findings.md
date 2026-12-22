@@ -17,6 +17,8 @@
 | Discord 回复时的提醒 | 自己写了 `allowed_mentions` 之后，默认不提醒被回复的人 | 明确写上 `replied_user: true`，对方的 `check` 才看得到 |
 | 按 IP 查城市 | ipwho.is 免费版支持 HTTPS 和中文城市名，每个来源每天 1000 次 | 只用它一家，不用只有明文的 ip-api.com |
 | reqwest 的报错 | 外层会带完整网址；最里层是系统或 TLS 库的话 | 只留状态码、代码和最里层原因；测试里确认没有 token 和网址 |
+| Windows 的 `cmd.exe` 输出中文 | 它只在启动时看一次代码页。在同一条命令里先 `chcp 65001`，自己的 `echo` 和 `dir` 照样输出问号 | 外层改代码页，再由外层启动第二个 `cmd.exe` 跑真正的命令 |
+| Windows 的 `icacls` | `/inheritance:r` 只去掉继承来的项；GitHub 的机器上，新建的目录还留着 SYSTEM 和管理员两项 | 改为直接调系统接口，把整张名单换成只有当前用户一项 |
 
 开发环境里还碰到一件事：有的网络会"假接通"，什么 TCP 连接都收下再断掉。所以 `tg_probe reach` 不看端口通不通，而是真的和 Telegram 握一次手。
 
