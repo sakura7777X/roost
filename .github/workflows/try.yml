@@ -1,0 +1,8 @@
+on: push
+jobs:
+  try:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python try.py
+        env: { PYTHONIOENCODING: utf-8 }
