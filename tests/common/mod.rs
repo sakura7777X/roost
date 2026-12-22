@@ -72,6 +72,8 @@ pub struct Site {
     pub root: tempfile::TempDir,
     pub discord: Fake,
     port: u16,
+    /// Where the outside world finds the server, if not directly at `port`.
+    front: Option<u16>,
     server: Option<Running>,
     pub server_env: Vec<(String, String)>,
     pub client_env: Vec<(String, String)>,
@@ -98,6 +100,7 @@ impl Site {
             root: tempfile::tempdir().unwrap(),
             discord: Fake::start(),
             port,
+            front: None,
             server: None,
             server_env: vec![],
             client_env: vec![],
@@ -105,7 +108,7 @@ impl Site {
     }
 
     pub fn url(&self) -> String {
-        format!("http://localhost:{}/mount", self.port)
+        format!("http://localhost:{}/mount", self.front.unwrap_or(self.port))
     }
     pub fn path(&self, name: &str) -> PathBuf {
         self.root.path().join(name)
@@ -123,6 +126,7 @@ impl Site {
             .env("NO_PROXY", "localhost,127.0.0.1")
             .env(variable("DISCORD_API"), &self.discord.url)
             .env(variable("TG_API"), &self.discord.url)
+            .env(variable("CITY_API"), format!("{}/city", self.discord.url))
             .env(variable("TG_FAKE"), self.path("tg"));
         c
     }
@@ -158,6 +162,18 @@ impl Site {
         self.server = Some(Running(child));
         eventually("the server listens", 10, || {
             TcpStream::connect(("127.0.0.1", self.port)).ok()
+        });
+    }
+    /// Puts a reverse proxy in front, which adds the visitor's address as Caddy does.
+    /// Call before the server starts.
+    pub fn behind_proxy(&mut self, visitor: &'static str) {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        self.front = Some(listener.local_addr().unwrap().port());
+        let port = self.port;
+        thread::spawn(move || {
+            for client in listener.incoming().flatten() {
+                thread::spawn(move || forward(client, port, visitor));
+            }
         });
     }
     pub fn stop(&mut self) {
@@ -321,6 +337,31 @@ impl Site {
         );
         id
     }
+}
+
+/// Passes one connection on, with an address added to its first request.
+fn forward(mut client: TcpStream, port: u16, visitor: &str) -> Option<()> {
+    use std::io::Read;
+    let mut server = TcpStream::connect(("127.0.0.1", port)).ok()?;
+    let (mut head, mut buf) = (vec![], [0u8; 4096]);
+    let end = loop {
+        let n = client.read(&mut buf).ok().filter(|n| *n > 0)?;
+        head.extend_from_slice(&buf[..n]);
+        if let Some(at) = head.windows(2).position(|w| w == b"\r\n") {
+            break at + 2;
+        }
+    };
+    server.write_all(&head[..end]).ok()?;
+    write!(server, "X-Forwarded-For: {visitor}\r\n").ok()?;
+    server.write_all(&head[end..]).ok()?;
+    let (mut from, mut to) = (server.try_clone().ok()?, client.try_clone().ok()?);
+    thread::spawn(move || {
+        let _ = std::io::copy(&mut from, &mut to);
+        let _ = to.shutdown(std::net::Shutdown::Both);
+    });
+    let _ = std::io::copy(&mut client, &mut server);
+    let _ = server.shutdown(std::net::Shutdown::Both);
+    Some(())
 }
 
 /// How many processes have this text among their arguments, apart from our own tools.

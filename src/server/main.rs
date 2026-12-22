@@ -2,12 +2,16 @@
 mod access;
 mod admin;
 mod auth;
+mod board;
+mod city;
 mod creds;
 mod db;
 mod host;
 mod hub;
 
 use std::{
+    collections::HashMap,
+    net::IpAddr,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
@@ -68,6 +72,9 @@ enum Command {
         origin: String,
         #[arg(long, default_value_t = 8790)]
         port: u16,
+        /// 不查机器在哪个城市（查的话，机器的公网 IP 会发给 ipwho.is）
+        #[arg(long)]
+        no_city: bool,
     },
     /// 看申请、批准、拒绝、撤销
     Access {
@@ -160,6 +167,7 @@ enum ConfigCommand {
 #[derive(Clone)]
 struct App {
     db: Db,
+    data: PathBuf,
     site: String,
     challenges: Arc<auth::Challenges>,
     host_key: Arc<str>,
@@ -167,6 +175,9 @@ struct App {
     kills: broadcast::Sender<hub::Kill>,
     /// Sessions at the same time.
     slots: Arc<Semaphore>,
+    /// Whether to look up which city machines connect from, and what was looked up.
+    city: bool,
+    addresses: Arc<Mutex<HashMap<i64, IpAddr>>>,
 }
 
 #[tokio::main]
@@ -177,7 +188,11 @@ async fn main() -> Result<()> {
         .or_else(|| setting("DATA").map(PathBuf::from))
         .unwrap_or_else(|| "data".into());
     match args.command {
-        Command::Serve { origin, port } => serve(&data, &origin, port).await,
+        Command::Serve {
+            origin,
+            port,
+            no_city,
+        } => serve(&data, &origin, port, !no_city).await,
         Command::Machine(command) => cli::machine(Login::Host(data), command, args.json).await,
         Command::Access { action } => {
             let list = decide(&data, action.unwrap_or(AccessCommand::List)).await?;
@@ -220,7 +235,7 @@ async fn decide(data: &Path, action: AccessCommand) -> Result<Value> {
     Ok(json!([settled.await?]))
 }
 
-async fn serve(data: &Path, origin: &str, port: u16) -> Result<()> {
+async fn serve(data: &Path, origin: &str, port: u16, city: bool) -> Result<()> {
     let site = site_url(origin)?;
     let prefix = Url::parse(&site)?.path().trim_end_matches('/').to_owned();
     let _lock = admin::lock(data)?;
@@ -234,13 +249,17 @@ async fn serve(data: &Path, origin: &str, port: u16) -> Result<()> {
         .with_context(|| format!("端口 {port} 用不了"))?;
     let app = App {
         db: Db(Arc::new(Mutex::new(conn))),
+        data: data.into(),
         site: site.clone(),
         challenges: Default::default(),
         host_key: host::announce(data, listener.local_addr()?.port(), &prefix)?.into(),
         hub: Default::default(),
         kills: broadcast::channel(64).0,
         slots: Arc::new(Semaphore::new(64)),
+        city,
+        addresses: Default::default(),
     };
+    tokio::spawn(board::run(app.clone()));
     let api = Router::new()
         .route("/health", get(async || Json(json!({"version":VERSION}))))
         .route("/enroll", post(auth::enroll))

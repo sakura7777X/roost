@@ -21,6 +21,8 @@ pub mod key {
     pub const TG_API_HASH: &str = "tg_api_hash";
     pub const TG_CHANNEL: &str = "tg_channel";
     pub const MAX_MINUTES: &str = "max_minutes";
+    pub const BOARD: &str = "board_message";
+    pub const ALERTS: &str = "alerts";
 }
 
 /// Discord's documents disagree on its limit (10 or 20 MiB), so start low; a file that

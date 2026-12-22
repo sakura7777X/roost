@@ -26,6 +26,7 @@ use super::{
     App,
     access::{APPROVAL, Pass, Visitor, enter, still_welcome},
     auth::actor,
+    city,
     db::*,
     host::admit,
 };
@@ -89,7 +90,7 @@ pub struct Machine {
     pub seen: i64,
     pub online: bool,
     pub metrics: Option<Metrics>,
-    about: Value,
+    pub about: Value,
 }
 
 pub async fn machines(app: &App) -> Result<Vec<Machine>> {
@@ -162,7 +163,9 @@ pub async fn link(
     h: HeaderMap,
     upgrade: WebSocketUpgrade,
 ) -> Result<Response> {
+    let headers = h.clone();
     let me = app.db.run(move |db| actor(db, &h)).await?;
+    city::note(&app, me.device, &headers);
     Ok(upgrade
         .max_message_size(65536)
         .on_upgrade(async move |ws| serve(&app, me.device, ws).await))

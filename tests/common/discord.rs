@@ -57,6 +57,7 @@ impl Fake {
                 get(one).merge(patch(edit)).delete(delete),
             )
             .route("/files/{id}", get(download))
+            .route("/city/{ip}", get(city))
             .route("/{bot}/{method}", axum::routing::post(telegram))
             .layer(axum::extract::DefaultBodyLimit::disable())
             .with_state(fake.clone());
@@ -330,6 +331,12 @@ async fn download(
         Some(data) => data.clone().into_response(),
         None => refuse(404, 0),
     }
+}
+
+/// The service that knows where an address is.
+async fn city(State(fake): State<Fake>, Path(ip): Path<String>) -> Json<Value> {
+    fake.world().requests.push(format!("city {ip}"));
+    Json(json!({"success":true,"city":"柏林","country":"澳大利亚"}))
 }
 
 /// Telegram's HTTP interface, as far as setting up needs it.

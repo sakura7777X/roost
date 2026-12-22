@@ -13,6 +13,7 @@ use shared::now;
 use super::{
     App,
     auth::{Actor, actor},
+    board::{Step, announce},
     creds::{SERVER, max_minutes},
     db::*,
     host::admit,
@@ -191,6 +192,7 @@ pub async fn ask(State(app): State<App>, h: HeaderMap, Json(ask): Json<Ask>) -> 
             one(db, id)
         })
         .await?;
+    announce(&app, Step::Asked, &made);
     Ok(Json(made))
 }
 
@@ -221,6 +223,7 @@ pub async fn cancel(State(app): State<App>, h: HeaderMap, Path(id): Path<i64>) -
         })
         .await?;
     let _ = app.kills.send(Kill::Grant(id));
+    announce(&app, Step::Cancelled, &ended);
     Ok(Json(ended))
 }
 
@@ -277,8 +280,14 @@ pub async fn decide(
             one(db, id)
         })
         .await?;
-    if decision == "revoke" {
-        let _ = app.kills.send(Kill::Grant(id));
-    }
+    let step = match decision.as_str() {
+        "approve" => Step::Approved,
+        "deny" => Step::Denied,
+        _ => {
+            let _ = app.kills.send(Kill::Grant(id));
+            Step::Revoked
+        }
+    };
+    announce(&app, step, &settled);
     Ok(Json(settled))
 }

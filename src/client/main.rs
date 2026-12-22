@@ -1,5 +1,6 @@
 //! `roost`: what a member's computer runs.
 mod daemon;
+mod mcp;
 mod serve;
 
 use std::{
@@ -58,6 +59,8 @@ enum Command {
     },
     /// 后台服务：报平安、报负载、接受远程访问
     Daemon,
+    /// 给 Agent 框架当 MCP 工具用（标准输入输出）
+    Mcp,
     #[command(flatten)]
     Machine(MachineCommand),
     #[command(flatten)]
@@ -137,6 +140,11 @@ async fn main() -> Result<()> {
             });
         }
         Command::Daemon => daemon::run(&home).await?,
+        // Exits rather than returns: a pending read of stdin would hold it up.
+        Command::Mcp => {
+            mcp::run(home).await?;
+            std::process::exit(0)
+        }
         Command::Machine(command) => {
             cli::machine(Login::Device(home), command, args.json).await?;
         }
