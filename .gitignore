@@ -1,0 +1,13 @@
+/target/
+/data/
+/dist/
+*.sqlite*
+*.session
+*.lock.tmp
+.env*
+# Credentials and state files never belong here.
+*.json
+!/tests/**/*.json
+*.token
+*.hash
+*.pk8
