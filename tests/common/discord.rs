@@ -30,6 +30,8 @@ pub struct World {
     /// How many more requests are told to slow down.
     pub busy: u32,
     pub requests: Vec<String>,
+    /// What Telegram's HTTP side reports to a bot that asks for news.
+    pub tg_updates: Vec<Value>,
 }
 
 #[derive(Clone)]
@@ -55,6 +57,7 @@ impl Fake {
                 get(one).merge(patch(edit)).delete(delete),
             )
             .route("/files/{id}", get(download))
+            .route("/{bot}/{method}", axum::routing::post(telegram))
             .layer(axum::extract::DefaultBodyLimit::disable())
             .with_state(fake.clone());
         std::thread::spawn(move || {
@@ -327,4 +330,29 @@ async fn download(
         Some(data) => data.clone().into_response(),
         None => refuse(404, 0),
     }
+}
+
+/// Telegram's HTTP interface, as far as setting up needs it.
+async fn telegram(
+    State(fake): State<Fake>,
+    Path((bot, method)): Path<(String, String)>,
+    Json(q): Json<Value>,
+) -> Answer {
+    if !bot.starts_with("botTG-SECRET-") {
+        return Err(refuse(401, 0));
+    }
+    if method == "getMe" {
+        return Ok(Json(json!({"ok":true,"result":{"username":"cangku_bot"}})));
+    }
+    let offset = q["offset"].as_i64().unwrap();
+    let updates = fake.world().tg_updates.clone();
+    if offset < 0 {
+        return Ok(Json(
+            json!({"ok":true,"result":updates.last().into_iter().collect::<Vec<_>>()}),
+        ));
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    let fresh = |u: &&Value| u["update_id"].as_i64().unwrap() >= offset;
+    let found: Vec<_> = updates.iter().filter(fresh).collect();
+    Ok(Json(json!({"ok":true,"result":found})))
 }

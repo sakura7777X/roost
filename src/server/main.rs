@@ -79,19 +79,37 @@ enum SetupCommand {
         #[arg(long)]
         token_file: PathBuf,
     },
+    /// 存 Telegram 配置，并等你在仓库频道里发一条消息来认出它
+    Tg {
+        #[arg(long)]
+        api_id: i32,
+        #[arg(long)]
+        api_hash_file: PathBuf,
+        #[arg(long)]
+        token_file: PathBuf,
+    },
+}
+
+/// A member's bots. Tokens come in files, so that they never show on a command line.
+#[derive(clap::Args)]
+struct TokenFiles {
+    #[arg(long)]
+    discord_token_file: Option<PathBuf>,
+    #[arg(long)]
+    tg_token_file: Option<PathBuf>,
 }
 
 #[derive(Subcommand)]
 enum MemberCommand {
     Add {
         name: String,
-        #[arg(long)]
-        discord_token_file: Option<PathBuf>,
+        #[command(flatten)]
+        tokens: TokenFiles,
     },
     SetToken {
         name: String,
-        #[arg(long)]
-        discord_token_file: Option<PathBuf>,
+        #[command(flatten)]
+        tokens: TokenFiles,
     },
     List,
     Disable {

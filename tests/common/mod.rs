@@ -42,6 +42,11 @@ pub fn failure(out: Output) -> String {
     String::from_utf8_lossy(&out.stderr).into()
 }
 
+/// `ROOST_<NAME>`.
+pub fn variable(name: &str) -> String {
+    format!("{}_{name}", APP.to_uppercase())
+}
+
 /// Waits for something that happens on its own.
 pub fn eventually<T>(what: &str, seconds: u64, mut probe: impl FnMut() -> Option<T>) -> T {
     let end = Instant::now() + Duration::from_secs(seconds);
@@ -116,10 +121,9 @@ impl Site {
         c.current_dir(self.root.path())
             .stdin(Stdio::null())
             .env("NO_PROXY", "localhost,127.0.0.1")
-            .env(
-                format!("{}_DISCORD_API", APP.to_uppercase()),
-                &self.discord.url,
-            );
+            .env(variable("DISCORD_API"), &self.discord.url)
+            .env(variable("TG_API"), &self.discord.url)
+            .env(variable("TG_FAKE"), self.path("tg"));
         c
     }
 
@@ -183,10 +187,53 @@ impl Site {
         failure(self.output(home, args))
     }
 
-    /// Creates a member with a Discord bot.
+    /// Creates a member with both bots.
     pub fn member(&self, name: &str) {
-        let token = self.file(&format!("{name}.token"), &self.discord.bot(name));
-        self.admin(&["member", "add", name, "--discord-token-file", &token]);
+        let discord = self.file(&format!("{name}.token"), &self.discord.bot(name));
+        let tg = self.file(&format!("{name}.tg"), &format!("TG-SECRET-{name}"));
+        self.admin(&[
+            "member",
+            "add",
+            name,
+            "--discord-token-file",
+            &discord,
+            "--tg-token-file",
+            &tg,
+        ]);
+    }
+
+    /// Connects the warehouse channel, as an administrator would by posting in it.
+    pub fn setup_tg(&self) {
+        std::fs::create_dir_all(self.path("tg")).unwrap();
+        let post = |id: i64, chat: i64, kind: &str| {
+            serde_json::json!({"update_id":id,
+                "channel_post":{"chat":{"id":chat,"type":kind,"title":"仓库"}}})
+        };
+        // An old post from some other channel must not be mistaken for the answer.
+        self.discord.world().tg_updates = vec![post(5, -1009, "channel")];
+        let (hash, token) = (
+            self.file("tg.hash", "HASH-SECRET"),
+            self.file("tg.token", "TG-SECRET-server"),
+        );
+        let discord = self.discord.clone();
+        let poster = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(500));
+            let mut world = discord.world();
+            world.tg_updates.push(post(6, -5, "group"));
+            world.tg_updates.push(post(7, -1001234567890, "channel"));
+        });
+        let done = self.admin(&[
+            "setup",
+            "tg",
+            "--api-id",
+            "12345",
+            "--api-hash-file",
+            &hash,
+            "--token-file",
+            &token,
+        ]);
+        poster.join().unwrap();
+        assert_eq!(done["channel"], -1001234567890i64);
     }
     pub fn invite(&self, name: &str) -> String {
         self.admin(&["invite", name])["invite"]

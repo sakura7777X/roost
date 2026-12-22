@@ -20,6 +20,8 @@ pub mod cli;
 pub mod creds;
 pub mod discord;
 pub mod enroll;
+pub mod files;
+pub mod tg;
 
 /// The project's name. Directories, environment variables, the SSH prefix, signatures
 /// and file cards all derive from it; the only other place is Cargo.toml.

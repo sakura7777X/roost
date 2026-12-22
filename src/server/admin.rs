@@ -9,11 +9,11 @@ use std::{
 use anyhow::{Context, Result, bail, ensure};
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};
-use shared::{creds::CHANNELS, digest, discord, now, private_dir};
+use shared::{creds::CHANNELS, digest, discord, now, private_dir, tg};
 use uuid::Uuid;
 
 use super::{
-    Command, ConfigCommand, MemberCommand, SetupCommand,
+    Command, ConfigCommand, MemberCommand, SetupCommand, TokenFiles,
     creds::{self, SERVER, key},
     db::{self, audit, rows, set, setting},
 };
@@ -60,16 +60,26 @@ pub async fn execute(data: &Path, command: Command) -> Result<Value> {
         Command::Setup(SetupCommand::Discord { guild, token_file }) => {
             setup_discord(&conn, &guild, &secret(&token_file)?).await
         }
-        Command::Member(MemberCommand::Add {
-            name,
-            discord_token_file,
+        Command::Setup(SetupCommand::Tg {
+            api_id,
+            api_hash_file,
+            token_file,
         }) => {
+            setup_tg(
+                &conn,
+                api_id,
+                &secret(&api_hash_file)?,
+                &secret(&token_file)?,
+            )
+            .await
+        }
+        Command::Member(MemberCommand::Add { name, tokens }) => {
             ensure!(
                 valid_name(&name),
                 "成员名用 1 到 32 个文字、数字、- 或 _，不能有空格和 @"
             );
             // Check the token before creating anything.
-            let bots = tokens(discord_token_file.as_deref()).await?;
+            let bots = check(&tokens).await?;
             conn.execute("INSERT OR IGNORE INTO members(name) VALUES(?)", [&name])
                 .and_then(|n| match n {
                     0 => Err(rusqlite::Error::QueryReturnedNoRows),
@@ -80,13 +90,13 @@ pub async fn execute(data: &Path, command: Command) -> Result<Value> {
             audit(&conn, SERVER, "member_add", &name)?;
             save(&conn, &name, bots)
         }
-        Command::Member(MemberCommand::SetToken {
-            name,
-            discord_token_file,
-        }) => {
-            ensure!(discord_token_file.is_some(), "没有给新的 token 文件");
+        Command::Member(MemberCommand::SetToken { name, tokens }) => {
+            ensure!(
+                tokens.discord_token_file.is_some() || tokens.tg_token_file.is_some(),
+                "没有给新的 token 文件"
+            );
             exists(&conn, &name)?;
-            let bots = tokens(discord_token_file.as_deref()).await?;
+            let bots = check(&tokens).await?;
             audit(&conn, SERVER, "set_token", &name)?;
             save(&conn, &name, bots)
         }
@@ -161,18 +171,25 @@ fn exists(db: &Connection, name: &str) -> Result<()> {
 /// New credentials, already checked with their service.
 struct Bots {
     discord: Option<(String, String)>,
+    telegram: Option<String>,
 }
 
-async fn tokens(discord: Option<&Path>) -> Result<Bots> {
-    let discord = match discord {
-        Some(path) => {
-            let token = secret(path)?;
-            let user = discord::whoami(&token).await?;
-            Some((token, user))
-        }
-        None => None,
+async fn check(files: &TokenFiles) -> Result<Bots> {
+    let mut bots = Bots {
+        discord: None,
+        telegram: None,
     };
-    Ok(Bots { discord })
+    if let Some(path) = &files.discord_token_file {
+        let token = secret(path)?;
+        let user = discord::whoami(&token).await?;
+        bots.discord = Some((token, user));
+    }
+    if let Some(path) = &files.tg_token_file {
+        let token = secret(path)?;
+        tg::whoami(&token).await?;
+        bots.telegram = Some(token);
+    }
+    Ok(bots)
 }
 
 fn save(db: &Connection, name: &str, bots: Bots) -> Result<Value> {
@@ -182,7 +199,10 @@ fn save(db: &Connection, name: &str, bots: Bots) -> Result<Value> {
             [token, user, name],
         )?;
     }
-    Ok(json!({"name":name,"discord":bots.discord.is_some()}))
+    if let Some(token) = &bots.telegram {
+        db.execute("UPDATE members SET tg_token=? WHERE name=?", [token, name])?;
+    }
+    Ok(json!({"name":name,"discord":bots.discord.is_some(),"telegram":bots.telegram.is_some()}))
 }
 
 async fn setup_discord(db: &Connection, guild: &str, token: &str) -> Result<Value> {
@@ -202,6 +222,18 @@ async fn setup_discord(db: &Connection, guild: &str, token: &str) -> Result<Valu
     set(db, key::CHANNELS, serde_json::to_string(&channels)?)?;
     audit(db, SERVER, "setup_discord", guild)?;
     Ok(json!({"ok":true,"channels":channels}))
+}
+
+async fn setup_tg(db: &Connection, api_id: i32, api_hash: &str, token: &str) -> Result<Value> {
+    let bot = tg::whoami(token).await?;
+    eprintln!("@{bot} 能用。现在请在仓库频道里随便发一条消息……");
+    let (channel, title) = tg::await_channel(token).await?;
+    set(db, key::TG_API_ID, api_id)?;
+    set(db, key::TG_API_HASH, api_hash)?;
+    set(db, key::TG_TOKEN, token)?;
+    set(db, key::TG_CHANNEL, channel)?;
+    audit(db, SERVER, "setup_tg", channel)?;
+    Ok(json!({"ok":true,"channel":channel,"title":title}))
 }
 
 fn config(db: &Connection) -> Result<Value> {

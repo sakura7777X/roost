@@ -26,7 +26,7 @@ base64 = "0.22"
 clap = { version = "4.6", features = ["derive"] }
 dirs = "7"
 fs2 = "0.4"
-futures-util = { version = "0.3", default-features = false, features = ["sink"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 # Telegram. Pinned: its API changes between releases and only src/tg/live.rs uses it.
 # The bundled SQLite session storage stays off, since its copy of SQLite clashes with
 # rusqlite's; src/tg/live.rs keeps the few values that matter itself.

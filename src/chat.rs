@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use crate::{
     creds::Desk,
     discord::{self, Channel, Discord, number, sent_at, snowflake},
-    load, now, store,
+    files, load, now, store,
 };
 
 /// Discord's limit for the text of one message.
@@ -181,7 +181,8 @@ pub async fn check(desk: &Desk) -> Result<Value> {
         },
         Err(e) => json!({"error":format!("{e:#}")}),
     };
-    Ok(json!({"unread":unread,"mentions":mentions,"access":access}))
+    Ok(json!({"unread":unread,"mentions":mentions,"access":access,
+        "pending_cards":files::pending(desk)?}))
 }
 
 /// What Discord counts as one character is not documented; UTF-16 units never undercount.

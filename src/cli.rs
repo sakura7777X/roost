@@ -1,15 +1,11 @@
 //! The commands both programs offer, and how their results read in a terminal.
-use std::io::Read;
+use std::{io::Read, path::PathBuf};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use clap::Subcommand;
-use serde_json::{Value, json};
+use serde_json::Value;
 
-use crate::{
-    APP, chat,
-    creds::Desk,
-    discord::{self, Discord},
-};
+use crate::{APP, chat, creds::Desk, discord, files};
 
 #[derive(Subcommand)]
 pub enum DeskCommand {
@@ -37,6 +33,38 @@ pub enum DeskCommand {
         /// 回复哪条消息
         #[arg(long)]
         reply: Option<u64>,
+        /// 带上文件，可以写多次；超过 Discord 上限的自动改发卡片
+        #[arg(long)]
+        file: Vec<PathBuf>,
+    },
+    /// 传一个文件，自动选 Discord 或 Telegram
+    Put {
+        #[arg(required_unless_present = "retry")]
+        file: Option<PathBuf>,
+        /// 顺便在这个频道说一声
+        #[arg(long)]
+        to: Option<String>,
+        /// 说明文字
+        #[arg(long, default_value = "")]
+        note: String,
+        /// 补发上次没发出去的卡片
+        #[arg(long, conflicts_with_all = ["file", "to", "note"])]
+        retry: bool,
+    },
+    /// 取文件：卡片号、Discord 消息链接或 t.me 链接
+    Get {
+        target: String,
+        /// 存到哪个目录
+        #[arg(long, default_value = ".")]
+        out: PathBuf,
+    },
+    /// 找传过的文件
+    Files {
+        #[arg(default_value = "")]
+        word: String,
+        /// 往回翻多少条消息
+        #[arg(long, default_value_t = 500)]
+        limit: usize,
     },
 }
 
@@ -62,10 +90,21 @@ pub async fn desk(desk: &Desk, command: DeskCommand, as_json: bool) -> Result<()
             channel,
             text,
             reply,
+            file,
         } => (
-            say(desk, &channel, stdin_or(text)?, reply).await?,
+            files::say(desk, &channel, &stdin_or(text)?, reply, &file).await?,
             show_said,
         ),
+        DeskCommand::Put { retry: true, .. } => (files::retry(desk).await?, show_retried),
+        DeskCommand::Put { file, to, note, .. } => {
+            let file = file.context("要传哪个文件？")?;
+            (
+                files::put(desk, &file, to.as_deref(), &note).await?,
+                show_put,
+            )
+        }
+        DeskCommand::Get { target, out } => (files::get(desk, &target, &out).await?, show_got),
+        DeskCommand::Files { word, limit } => (files::list(desk, &word, limit).await?, show_files),
     };
     print(&value, as_json, text);
     Ok(())
@@ -87,18 +126,6 @@ fn stdin_or(text: String) -> Result<String> {
         .read_to_string(&mut text)
         .context("标准输入不是文字")?;
     Ok(text)
-}
-
-async fn say(desk: &Desk, channel: &str, text: String, reply: Option<u64>) -> Result<Value> {
-    let discord = Discord::new(desk);
-    let channel = chat::find(&discord, channel).await?;
-    let sent = chat::post(&discord, &channel.id, &text, reply, &[]).await?;
-    let guild = discord.account()?.guild;
-    let ids: Vec<_> = sent.iter().filter_map(|m| m["id"].as_str()).collect();
-    let Some(last) = ids.last() else {
-        bail!("Discord 没有给出消息号")
-    };
-    Ok(json!({"ids":ids,"link":discord::link(&guild, &channel.id, last)}))
 }
 
 /// Local time, for people.
@@ -180,6 +207,68 @@ fn show_said(v: &Value) -> String {
     format!("已发出：{}", word(&v["link"]))
 }
 
+fn show_put(v: &Value) -> String {
+    let place = match word(&v["where"]) {
+        "telegram" => "Telegram",
+        _ => "Discord",
+    };
+    let mut out = format!(
+        "传好了：{}（{}，在 {place}）\n卡片号 {}\n{}\n",
+        word(&v["name"]),
+        size(v["size"].as_u64().unwrap_or_default()),
+        word(&v["id"]),
+        word(&v["link"]),
+    );
+    if let Some(warning) = v["warning"].as_str() {
+        out += &format!("{warning}\n");
+    }
+    out
+}
+
+fn show_retried(v: &Value) -> String {
+    let out: String = items(v).map(show_put).collect();
+    match out.is_empty() {
+        true => "没有要补发的卡片".into(),
+        false => out,
+    }
+}
+
+fn show_got(v: &Value) -> String {
+    items(v)
+        .map(|f| {
+            let check = match f["verified"] == true {
+                true => "已校验",
+                false => "未校验：没有原始校验码",
+            };
+            format!(
+                "{check}\n{}（{}）\nSHA-256 {}\n",
+                word(&f["path"]),
+                size(f["size"].as_u64().unwrap_or_default()),
+                word(&f["sha256"]),
+            )
+        })
+        .collect()
+}
+
+fn show_files(v: &Value) -> String {
+    let out: String = items(v)
+        .map(|f| {
+            format!(
+                "{}　{}　{}　{}　{}\n",
+                word(&f["id"]),
+                clock(f["at"].as_i64().unwrap_or_default()),
+                word(&f["from"]),
+                size(f["size"].as_u64().unwrap_or_default()),
+                word(&f["name"]),
+            )
+        })
+        .collect();
+    match out.is_empty() {
+        true => "没有找到".into(),
+        false => out,
+    }
+}
+
 fn show_check(v: &Value) -> String {
     let mut out = String::new();
     for u in items(&v["unread"]) {
@@ -188,6 +277,12 @@ fn show_check(v: &Value) -> String {
     }
     for m in items(&v["mentions"]) {
         out += &format!("@我　{}　{}", word(&m["channel"]), show_message(m));
+    }
+    for name in items(&v["pending_cards"]) {
+        out += &format!(
+            "文件「{}」传好了但卡片没发出去，运行 {APP} put --retry 补发\n",
+            word(name)
+        );
     }
     if let Some(error) = v["access"]["error"].as_str() {
         out += &format!("申请情况查不到：{error}\n");

@@ -2,7 +2,7 @@ mod common;
 
 use common::*;
 use serde_json::json;
-use shared::{APP, now};
+use shared::now;
 
 #[test]
 fn two_members_talk_and_nothing_is_missed_while_away() {
@@ -256,10 +256,8 @@ fn setup_explains_what_is_missing_and_keeps_secrets_out_of_sight() {
     site.discord.world().refuse_posts.push_back((500, 0));
     let mut complaints = vec![site.fails("kai", &["say", "大厅", "x"])];
     // Nobody listens there.
-    site.client_env.push((
-        format!("{}_DISCORD_API", APP.to_uppercase()),
-        "http://127.0.0.1:9".into(),
-    ));
+    site.client_env
+        .push((variable("DISCORD_API"), "http://127.0.0.1:9".into()));
     complaints.push(site.fails("kai", &["say", "大厅", "x"]));
     site.stop();
     complaints.push(site.server_log());
