@@ -228,7 +228,7 @@ fn setup_explains_what_is_missing_and_keeps_secrets_out_of_sight() {
     let bad = site.file("bad.token", "SECRET-nobody");
     let text = site.admin_fails(&["setup", "discord", "--guild", "900", "--token-file", &bad]);
     assert!(
-        text.contains("验证 Discord token失败：HTTP 401") && !text.contains("SECRET"),
+        text.contains("验证 Discord token 失败：HTTP 401") && !text.contains("SECRET"),
         "{text}"
     );
     let good = site.file("server.token", &site.discord.bot("服务器"));

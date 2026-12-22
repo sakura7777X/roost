@@ -21,10 +21,18 @@ fn site() -> (Site, Running, Running) {
     (site, kai, mia)
 }
 
+/// Something that takes half a minute.
+const SLOW: &str = if cfg!(windows) {
+    "ping -n 30 127.0.0.1"
+} else {
+    "sleep 30"
+};
+
 fn printed(out: std::process::Output) -> String {
     success(out)
 }
 
+#[cfg(unix)]
 #[test]
 fn the_server_enters_machines_that_are_open_and_members_their_own() {
     let (site, _kai, _mia) = site();
@@ -222,6 +230,35 @@ fn asking_approving_and_giving_back() {
     );
 }
 
+/// The same ground on Windows, where commands go to cmd.exe.
+#[cfg(windows)]
+#[test]
+fn commands_run_on_windows_too() {
+    let (site, _kai, _mia) = site();
+    let run = |args: &[&str]| site.server().args(args).output().unwrap();
+    assert_eq!(
+        printed(run(&["exec", "mia", "--", "echo", "来自", "mia"])),
+        "来自 mia"
+    );
+    let out = run(&["exec", "mia", "--", "echo oops>&2 & exit 7"]);
+    assert_eq!(out.status.code(), Some(7));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("oops"));
+    let out = run(&["exec", "mia", "--timeout", "1", "--", SLOW]);
+    assert_eq!(out.status.code(), Some(124));
+    assert!(site.admin(&["ps", "mia"])["count"].as_u64().unwrap() > 0);
+    // Cutting a session ends it here at once, even if cmd.exe's own children linger.
+    let mut child = site
+        .server()
+        .args(["exec", "mia", "--", SLOW])
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    thread::sleep(Duration::from_secs(2));
+    site.run("mia", &["policy", "remote", "off"]);
+    eventually("the session is cut", 5, || child.try_wait().unwrap());
+    assert!(failure(run(&["exec", "mia", "--", "echo"])).contains("本机开关关着"));
+}
+
 /// Starts `sleep <length>` on mia's machine from kai's, plus a child of its own.
 #[cfg(target_os = "linux")]
 fn long_command(site: &Site, length: &str) -> Child {
@@ -284,8 +321,14 @@ fn a_revoked_approval_stops_what_it_started() {
     let (site, _kai, _mia) = site();
     let id = site.grant("kai", "mia", "5");
     let child = long_command(&site, "301.2");
+    // A second approval does not keep the door open once access is withdrawn.
+    site.grant("kai", "mia", "10");
     site.admin(&["access", "revoke", &id]);
     ends_with(child, "301.2", "许可被撤销", 4);
+    assert!(
+        site.fails("kai", &["exec", "mia", "--", "true"])
+            .contains("要先申请")
+    );
 }
 
 #[cfg(target_os = "linux")]
@@ -376,7 +419,7 @@ fn a_revoked_machine_or_member_is_out() {
     site.grant("kai", "mia", "5");
     let mut child = site
         .cli("kai")
-        .args(["exec", "mia", "--", "sleep 30"])
+        .args(["exec", "mia", "--", SLOW])
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();

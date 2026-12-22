@@ -30,7 +30,12 @@ pub struct Failure {
 impl std::error::Error for Failure {}
 impl fmt::Display for Failure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}失败：", self.what)?;
+        let gap = if self.what.ends_with(|c: char| c.is_ascii()) {
+            " "
+        } else {
+            ""
+        };
+        write!(f, "{}{gap}失败：", self.what)?;
         match (self.status, self.code) {
             (None, _) => write!(f, "{}", self.reason),
             (Some(status), Some(code)) => write!(f, "HTTP {status}，代码 {code}"),

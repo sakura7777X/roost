@@ -188,9 +188,24 @@ fn only_me(path: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Windows refuses to open or replace a file for the moment another process has it. Such
+/// a refusal passes, and must not be taken for a closed machine or a lost setting.
+fn patiently<T>(mut attempt: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+    let mut tries = 0;
+    loop {
+        match attempt() {
+            Err(e) if cfg!(windows) && e.kind() == ErrorKind::PermissionDenied && tries < 10 => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(30));
+            }
+            result => return result,
+        }
+    }
+}
+
 /// Reads a JSON state file; a missing file is the default value.
 pub fn load<T: DeserializeOwned + Default>(path: &Path) -> Result<T> {
-    match fs::File::open(path) {
+    match patiently(|| fs::File::open(path)) {
         Ok(file) => serde_json::from_reader(file)
             .with_context(|| format!("文件内容损坏：{}", path.display())),
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(T::default()),
@@ -204,7 +219,8 @@ pub fn store(path: &Path, value: &impl Serialize) -> Result<()> {
     serde_json::to_writer(&mut temp, value)?;
     temp.write_all(b"\n")?;
     temp.as_file().sync_all()?;
-    temp.persist(path)?;
+    let temp = temp.into_temp_path();
+    patiently(|| fs::rename(&temp, path))?;
     Ok(())
 }
 

@@ -172,7 +172,8 @@ struct App {
     challenges: Arc<auth::Challenges>,
     host_key: Arc<str>,
     hub: Arc<Mutex<hub::Hub>>,
-    kills: broadcast::Sender<hub::Kill>,
+    /// Wakes every open session to check whether it may go on.
+    changes: broadcast::Sender<()>,
     /// Sessions at the same time.
     slots: Arc<Semaphore>,
     /// Whether to look up which city machines connect from, and what was looked up.
@@ -254,7 +255,7 @@ async fn serve(data: &Path, origin: &str, port: u16, city: bool) -> Result<()> {
         challenges: Default::default(),
         host_key: host::announce(data, listener.local_addr()?.port(), &prefix)?.into(),
         hub: Default::default(),
-        kills: broadcast::channel(64).0,
+        changes: broadcast::channel(16).0,
         slots: Arc::new(Semaphore::new(64)),
         city,
         addresses: Default::default(),

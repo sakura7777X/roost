@@ -145,9 +145,9 @@ impl<'a> Discord<'a> {
                 Err(failure) => failure,
             };
             match failure.retry_after {
-                Some(seconds) if failure.status == Some(429) && waits < 3 => {
+                Some(seconds) if failure.status == Some(429) && waits < 3 && seconds <= 60. => {
                     waits += 1;
-                    tokio::time::sleep(Duration::from_secs_f64(seconds.clamp(0.05, 60.))).await;
+                    tokio::time::sleep(Duration::from_secs_f64(seconds.max(0.05))).await;
                 }
                 _ if failure.is_unauthorized() && !refreshed => {
                     refreshed = true;

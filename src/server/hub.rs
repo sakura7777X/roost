@@ -33,15 +33,9 @@ use super::{
 
 /// Both ends say something at least every 25 seconds.
 const SILENCE: Duration = Duration::from_secs(90);
-/// How often an open session is checked against the database, which administrators'
-/// commands may have changed directly.
+/// How often an open session is checked against the database, besides whenever an approval
+/// changes: administrators' commands may write to it directly.
 const RECHECK: Duration = Duration::from_secs(5);
-
-/// Ends the sessions it applies to.
-#[derive(Clone)]
-pub enum Kill {
-    Grant(i64),
-}
 
 struct Link {
     tx: mpsc::Sender<String>,
@@ -526,7 +520,7 @@ async fn relay(app: &App, session: &Session, a: WebSocket, b: WebSocket) -> Stri
 
 /// Returns once the session may no longer go on, with the reason.
 async fn guard(app: &App, session: &Session) -> &'static str {
-    let mut kills = app.kills.subscribe();
+    let mut changes = app.changes.subscribe();
     let mut recheck = tokio::time::interval(RECHECK);
     let limit = async {
         match session.pass.until {
@@ -541,22 +535,16 @@ async fn guard(app: &App, session: &Session) -> &'static str {
     loop {
         tokio::select! {
             _ = &mut limit => return "expired",
-            kill = kills.recv() => match kill {
-                Ok(Kill::Grant(id)) if session.pass.grant == Some(id) => return "revoked",
-                // Missed some: the check below will tell.
-                _ => {}
-            },
-            _ = recheck.tick() => {
-                let (visitor, device, pass) =
-                    (session.visitor.clone(), session.device, session.pass);
-                let welcome = app
-                    .db
-                    .run(move |db| still_welcome(db, &visitor, device, pass))
-                    .await;
-                if matches!(welcome, Ok(false)) {
-                    return "revoked";
-                }
-            }
+            _ = changes.recv() => {}
+            _ = recheck.tick() => {}
+        }
+        let (visitor, device, pass) = (session.visitor.clone(), session.device, session.pass);
+        let welcome = app
+            .db
+            .run(move |db| still_welcome(db, &visitor, device, pass))
+            .await;
+        if matches!(welcome, Ok(false)) {
+            return "revoked";
         }
     }
 }

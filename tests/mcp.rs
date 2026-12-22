@@ -8,6 +8,13 @@ use std::{
 use common::*;
 use serde_json::{Value, json};
 
+/// Writes to both outputs and exits with 4.
+const BOTH: &str = if cfg!(windows) {
+    "echo hi& echo no>&2& exit 4"
+} else {
+    "echo hi; echo no >&2; exit 4"
+};
+
 struct Client {
     child: Running,
     stdin: ChildStdin,
@@ -145,14 +152,12 @@ fn an_agent_can_do_through_tools_what_people_do_by_hand() {
         "approved"
     );
     let ran = c
-        .tool(
-            "exec",
-            json!({"device":"mia","command":"echo hi; echo no >&2; exit 4"}),
-        )
+        .tool("exec", json!({"device":"mia","command":BOTH}))
         .unwrap();
+    let text = |key: &str| ran[key].as_str().unwrap().trim().to_owned();
     assert_eq!(
-        (&ran["exit"], &ran["stdout"], &ran["stderr"]),
-        (&json!(4), &json!("hi\n"), &json!("no\n"))
+        (&ran["exit"], text("stdout"), text("stderr")),
+        (&json!(4), "hi".into(), "no".into())
     );
     assert!(c.tool("ps", json!({"device":"mia"})).unwrap()["count"].is_u64());
 

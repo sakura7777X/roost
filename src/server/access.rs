@@ -17,7 +17,6 @@ use super::{
     creds::{SERVER, max_minutes},
     db::*,
     host::admit,
-    hub::Kill,
 };
 
 /// How long a request waits for an answer.
@@ -222,7 +221,7 @@ pub async fn cancel(State(app): State<App>, h: HeaderMap, Path(id): Path<i64>) -
             one(db, id)
         })
         .await?;
-    let _ = app.kills.send(Kill::Grant(id));
+    let _ = app.changes.send(());
     announce(&app, Step::Cancelled, &ended);
     Ok(Json(ended))
 }
@@ -273,7 +272,16 @@ pub async fn decide(
                         [id],
                     )?;
                 }
-                "revoke" => withdraw(db, id)?,
+                "revoke" => {
+                    withdraw(db, id)?;
+                    // Out means out, also when an earlier approval is still running.
+                    db.execute(
+                        "UPDATE grants SET status='revoked',decided=unixepoch()
+                         WHERE status='approved' AND expires>unixepoch() AND (requester,device)=
+                            (SELECT requester,device FROM grants WHERE id=?)",
+                        [id],
+                    )?;
+                }
                 _ => return Err(MISSING),
             }
             audit(db, SERVER, &format!("access_{action}"), id)?;
@@ -284,7 +292,7 @@ pub async fn decide(
         "approve" => Step::Approved,
         "deny" => Step::Denied,
         _ => {
-            let _ = app.kills.send(Kill::Grant(id));
+            let _ = app.changes.send(());
             Step::Revoked
         }
     };

@@ -134,7 +134,9 @@ fn command(line: &str) -> tokio::process::Command {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let mut cmd = tokio::process::Command::new("cmd.exe");
         cmd.args(["/D", "/S", "/C"])
-            .raw_arg(format!("\"{line}\""))
+            // UTF-8 instead of the system's own code page, so that output can be read
+            // at the other end.
+            .raw_arg(format!("\"chcp 65001 >nul & {line}\""))
             .creation_flags(CREATE_NO_WINDOW);
         cmd
     }
