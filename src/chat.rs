@@ -1,5 +1,5 @@
 //! Reading and writing channels, and what is still unread.
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, path::Path};
 
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -17,7 +17,8 @@ const TEXT: usize = 2000;
 const COUNTED: usize = 300;
 
 /// How far each channel has been read. A channel not read yet starts at `base`, the
-/// moment of first use, so that joining never pours out the whole history.
+/// moment of joining, so that nobody gets the whole history poured out, and nothing said
+/// between joining and the first look is missed.
 #[derive(Default, Serialize, Deserialize)]
 struct Cursors {
     base: u64,
@@ -25,8 +26,8 @@ struct Cursors {
 }
 
 impl Cursors {
-    fn open(desk: &Desk) -> Result<Self> {
-        let path = desk.home.join("cursors.json");
+    fn open(home: &Path) -> Result<Self> {
+        let path = home.join("cursors.json");
         let mut cursors: Self = load(&path)?;
         if cursors.base == 0 {
             cursors.base = snowflake(now());
@@ -39,13 +40,18 @@ impl Cursors {
     }
     fn advance(desk: &Desk, channel: &str, id: u64) -> Result<()> {
         // Read again right before writing: another command may have moved other channels.
-        let mut cursors = Self::open(desk)?;
+        let mut cursors = Self::open(&desk.home)?;
         if cursors.of(channel) < id {
             cursors.read.insert(channel.into(), id);
             store(&desk.home.join("cursors.json"), &cursors)?;
         }
         Ok(())
     }
+}
+
+/// Starts counting what is unread, unless that began before.
+pub fn begin(home: &Path) -> Result<()> {
+    Cursors::open(home).map(drop)
 }
 
 /// Accepts `大厅`, `#大厅` or a channel id.
@@ -131,7 +137,7 @@ pub async fn read(desk: &Desk, channel: &str, from: From, limit: usize) -> Resul
     let discord = Discord::new(desk);
     let channel = find(&discord, channel).await?;
     let start = match from {
-        From::Unread => Cursors::open(desk)?.of(&channel.id),
+        From::Unread => Cursors::open(&desk.home)?.of(&channel.id),
         From::Since(at) => snowflake(at).saturating_sub(1),
         From::After(id) => id,
     };
@@ -153,7 +159,7 @@ pub async fn read(desk: &Desk, channel: &str, from: From, limit: usize) -> Resul
 /// Unread counts, mentions, access requests and cards that still have to be posted.
 pub async fn check(desk: &Desk) -> Result<Value> {
     let discord = Discord::new(desk);
-    let cursors = Cursors::open(desk)?;
+    let cursors = Cursors::open(&desk.home)?;
     let list = discord.channels().await?;
     let me = discord.account()?;
     let (mut unread, mut mentions) = (vec![], vec![]);

@@ -8,7 +8,7 @@ use ring::{
 };
 use serde_json::{Value, json};
 
-use crate::{Identity, VERSION, api, creds::Creds, encode, private_dir, site_url, store};
+use crate::{Identity, VERSION, api, chat, creds::Creds, encode, private_dir, site_url, store};
 
 pub async fn enroll(home: &Path, server: &str, label: &str, invite: &str) -> Result<Value> {
     ensure!(
@@ -31,6 +31,7 @@ pub async fn enroll(home: &Path, server: &str, label: &str, invite: &str) -> Res
     let device = answer["device"].as_i64().context("服务器的回答不完整")?;
     let creds: Creds = serde_json::from_value(answer["creds"].clone()).context("凭据不完整")?;
     store(&home.join("creds.json"), &creds)?;
+    chat::begin(home)?;
     // Last, because its presence is what "enrolled" means.
     store(
         &home.join("identity.json"),

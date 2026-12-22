@@ -92,6 +92,16 @@ fn two_members_talk_and_nothing_is_missed_while_away() {
 }
 
 #[test]
+fn what_is_said_before_the_first_look_counts() {
+    let site = Site::new();
+    site.join("kai");
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    site.discord.person_says("大厅", "欢迎", &[]);
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    assert_eq!(site.run("kai", &["check"])["unread"][0]["count"], 1);
+}
+
+#[test]
 fn reading_pages_through_everything_in_order() {
     let site = Site::new();
     site.join("kai");

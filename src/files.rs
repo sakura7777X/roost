@@ -519,6 +519,9 @@ pub async fn say(
         paths.len() <= MAX_ATTACHMENTS,
         "一条消息最多带 {MAX_ATTACHMENTS} 个文件"
     );
+    // The answer may come before the first look. Members began when they enrolled, but the
+    // server's own bot never did.
+    chat::begin(&desk.home)?;
     let discord = Discord::new(desk);
     let channel = chat::find(&discord, channel).await?;
     let account = discord.account()?;
