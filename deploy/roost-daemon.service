@@ -1,0 +1,18 @@
+# ~/.config/systemd/user/roost-daemon.service on a member's Linux machine, then:
+#   systemctl --user enable --now roost-daemon && loginctl enable-linger "$USER"
+[Unit]
+Description=Roost background service
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=%h/.local/bin/roost daemon
+Restart=always
+RestartSec=5
+UMask=0077
+# Behind a proxy, uncomment what applies. Telegram takes SOCKS5 only.
+#Environment=HTTPS_PROXY=http://127.0.0.1:7890
+#Environment=ROOST_TG_PROXY=socks5://127.0.0.1:7890
+
+[Install]
+WantedBy=default.target

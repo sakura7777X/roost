@@ -1,0 +1,29 @@
+# /etc/systemd/system/roost.service on the central server.
+# /opt/roost is a link to /opt/roost-<version>; change ORIGIN to the public address.
+[Unit]
+Description=Roost server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=roost
+Group=roost
+StateDirectory=roost
+StateDirectoryMode=0700
+UMask=0077
+Environment=ORIGIN=https://example.com/roost
+ExecStart=/opt/roost/roost-server --data /var/lib/roost serve --origin ${ORIGIN} --port 8790
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectHome=true
+ProtectSystem=strict
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target

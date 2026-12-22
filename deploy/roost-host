@@ -1,0 +1,4 @@
+#!/bin/sh
+# Installed as /usr/local/bin/roost-host. Whoever may run this administers everything:
+# all tokens, all open machines, all approvals.
+exec sudo -u roost /opt/roost/roost-server --data /var/lib/roost "$@"

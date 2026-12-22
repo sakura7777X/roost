@@ -1,0 +1,8 @@
+# Add the `handle` block to the site that is already there. The path stays as it is
+# (no strip_prefix), and Caddy adds X-Forwarded-For by itself, which is also what keeps
+# the outside world away from the administrator's door.
+example.com {
+	handle /roost/* {
+		reverse_proxy 127.0.0.1:8790
+	}
+}
