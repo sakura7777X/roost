@@ -230,11 +230,13 @@ fn asking_approving_and_giving_back() {
     );
 }
 
-/// Whether the program behind `SLOW` is running; nothing else here uses it.
+/// Takes half a minute, in a program that no other test starts.
 #[cfg(windows)]
-fn pinging() -> bool {
+const WAIT: &str = "waitfor /T 30 nothing";
+#[cfg(windows)]
+fn waiting() -> bool {
     let out = std::process::Command::new("tasklist").output().unwrap();
-    String::from_utf8_lossy(&out.stdout).contains("PING.EXE")
+    String::from_utf8_lossy(&out.stdout).contains("waitfor.exe")
 }
 
 /// The same ground on Windows, where commands go to cmd.exe.
@@ -250,23 +252,23 @@ fn commands_run_on_windows_too() {
     let out = run(&["exec", "mia", "--", "echo oops>&2 & exit 7"]);
     assert_eq!(out.status.code(), Some(7));
     assert!(String::from_utf8_lossy(&out.stderr).contains("oops"));
-    let out = run(&["exec", "mia", "--timeout", "1", "--", SLOW]);
+    let out = run(&["exec", "mia", "--timeout", "1", "--", WAIT]);
     assert_eq!(out.status.code(), Some(124));
-    eventually("the late command is gone", 3, || (!pinging()).then_some(()));
+    eventually("the late command is gone", 3, || (!waiting()).then_some(()));
     let out = run(&["exec", "mia", "--", r#"echo "a & b" 100%% !x! ^& c"#]);
     assert_eq!(printed(out), r#""a & b" 100%% !x! & c"#);
     assert!(site.admin(&["ps", "mia"])["count"].as_u64().unwrap() > 0);
     // Cutting a session ends what it started, not only the cmd.exe around it.
     let mut child = site
         .server()
-        .args(["exec", "mia", "--", SLOW])
+        .args(["exec", "mia", "--", WAIT])
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    eventually("the command runs", 10, || pinging().then_some(()));
+    eventually("the command runs", 10, || waiting().then_some(()));
     site.run("mia", &["policy", "remote", "off"]);
     eventually("the session is cut", 5, || child.try_wait().unwrap());
-    eventually("the processes are gone", 3, || (!pinging()).then_some(()));
+    eventually("the processes are gone", 3, || (!waiting()).then_some(()));
     assert!(failure(run(&["exec", "mia", "--", "echo"])).contains("本机开关关着"));
 }
 
