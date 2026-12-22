@@ -224,6 +224,20 @@ pub fn store(path: &Path, value: &impl Serialize) -> Result<()> {
     Ok(())
 }
 
+/// The one secret a file holds. They come in files and never on the command line, where
+/// other users could see them. Windows editors may put a mark (U+FEFF) in front.
+pub fn secret(path: &Path) -> Result<String> {
+    let text =
+        fs::read_to_string(path).with_context(|| format!("读不到文件：{}", path.display()))?;
+    let text = text.trim_start_matches('\u{feff}').trim();
+    ensure!(
+        !text.is_empty() && text.bytes().all(|b| b.is_ascii_graphic()),
+        "{} 里应该只有一串凭据",
+        path.display()
+    );
+    Ok(text.to_owned())
+}
+
 /// `--home`, then `ROOST_HOME`, then `~/.roost`.
 pub fn home_dir(given: Option<PathBuf>) -> Result<PathBuf> {
     match given.or_else(|| setting("HOME").map(PathBuf::from)) {
@@ -267,6 +281,20 @@ impl Identity {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_secret_is_alone_in_its_file() {
+        let file = NamedTempFile::new().unwrap();
+        for (text, expected) in [
+            ("abc.def\n", Some("abc.def")),
+            ("\u{feff}abc.def\r\n", Some("abc.def")),
+            ("token: abc", None),
+            ("", None),
+        ] {
+            fs::write(&file, text).unwrap();
+            assert_eq!(secret(file.path()).ok().as_deref(), expected);
+        }
+    }
 
     #[test]
     fn only_plain_file_names_pass() {

@@ -1,13 +1,8 @@
-//! What both probes need: tokens from files, and a results file without secrets.
-use std::{fs, io::Write, path::Path};
+//! What both probes need: a results file without secrets.
+use std::{fs, io::Write};
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use serde_json::{Value, json};
-
-pub fn secret(path: &Path) -> Result<String> {
-    let text = fs::read_to_string(path).with_context(|| format!("读不到 {}", path.display()))?;
-    Ok(text.trim().to_owned())
-}
 
 /// Prints one finding and appends it to `probe-results.jsonl` in the current directory.
 pub fn record(test: &str, passed: bool, details: Value) -> Result<()> {

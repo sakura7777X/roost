@@ -1,15 +1,11 @@
 //! Commands of the host's administrator that work on the database directly. They take
 //! effect whether or not the service is running.
-use std::{
-    collections::BTreeMap,
-    fs::{self, File},
-    path::Path,
-};
+use std::{collections::BTreeMap, fs::File, path::Path};
 
 use anyhow::{Context, Result, bail, ensure};
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};
-use shared::{creds::CHANNELS, digest, discord, now, private_dir, tg};
+use shared::{creds::CHANNELS, digest, discord, now, private_dir, secret, tg};
 use uuid::Uuid;
 
 use super::{
@@ -27,19 +23,6 @@ pub fn lock(data: &Path) -> Result<File> {
         .open(data.join("instance.lock"))?;
     file.try_lock().context("服务已经在这个数据目录上运行了")?;
     Ok(file)
-}
-
-/// Secrets come from files, never from the command line, where other users could see them.
-fn secret(path: &Path) -> Result<String> {
-    let text =
-        fs::read_to_string(path).with_context(|| format!("读不到文件：{}", path.display()))?;
-    let text = text.trim();
-    ensure!(
-        !text.is_empty() && text.bytes().all(|b| b.is_ascii_graphic()),
-        "{} 里应该只有一串凭据",
-        path.display()
-    );
-    Ok(text.to_owned())
 }
 
 fn valid_name(name: &str) -> bool {

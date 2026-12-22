@@ -12,13 +12,13 @@ use std::{
 
 use anyhow::{Context, Result, ensure};
 use clap::{Args, Parser, Subcommand};
-use common::{record, secret, trial};
+use common::{record, trial};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use shared::{
     api::Login,
     creds::{Creds, Desk, Telegram},
-    file_digest, private_dir,
+    file_digest, private_dir, secret,
     tg::{self, Piece, Store},
 };
 

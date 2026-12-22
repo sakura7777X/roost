@@ -6,10 +6,10 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand};
-use common::{record, secret, trial};
+use common::{record, trial};
 use reqwest::multipart::{Form, Part};
 use serde_json::{Value, json};
-use shared::{api, discord};
+use shared::{api, discord, secret};
 
 const ROOT: &str = "https://discord.com/api/v10";
 
