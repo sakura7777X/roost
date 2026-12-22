@@ -282,6 +282,60 @@ impl Site {
     }
 }
 
+impl Site {
+    /// Starts a machine's background service and waits until the server sees it.
+    pub fn daemon(&self, home: &str) -> Running {
+        let log = fs::File::create(self.path(&format!("{home}.log"))).unwrap();
+        let child = self.cli(home).arg("daemon").stderr(log).spawn().unwrap();
+        let daemon = Running(child);
+        eventually(&format!("{home} is online"), 20, || {
+            let d = self.seen(home);
+            // `remote` arrives with the first report, a moment after the link.
+            (d["online"] == true && !d["remote"].is_null() && !d["platform"].as_str()?.is_empty())
+                .then_some(())
+        });
+        daemon
+    }
+    /// How the server lists this machine.
+    pub fn seen(&self, home: &str) -> Value {
+        let id = self.device(home);
+        let list = self.admin(&["devices"]);
+        let mut found = list.as_array().unwrap().iter().filter(|d| d["id"] == id);
+        found.next().cloned().unwrap_or_default()
+    }
+    /// Requests access, has the server approve it, and returns the request's number.
+    pub fn grant(&self, from: &str, to: &str, minutes: &str) -> String {
+        let ask = [
+            "access",
+            "request",
+            to,
+            "--minutes",
+            minutes,
+            "--reason",
+            "测试",
+        ];
+        let id = self.run(from, &ask)[0]["id"].to_string();
+        assert_eq!(
+            self.admin(&["access", "approve", &id])[0]["status"],
+            "approved"
+        );
+        id
+    }
+}
+
+/// How many processes have this text among their arguments, apart from our own tools.
+#[cfg(target_os = "linux")]
+pub fn running(argument: &str) -> usize {
+    let commands = fs::read_dir("/proc").unwrap().flatten().filter_map(|e| {
+        let text = fs::read(e.path().join("cmdline")).ok()?;
+        let parts: Vec<_> = text.split(|b| *b == 0).map(<[u8]>::to_vec).collect();
+        Some(parts)
+    });
+    commands
+        .filter(|c| c[0].ends_with(b"sleep") && c.iter().any(|a| a == argument.as_bytes()))
+        .count()
+}
+
 pub fn mode(path: &Path) -> u32 {
     #[cfg(unix)]
     {

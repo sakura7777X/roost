@@ -18,7 +18,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 pub type Data = Result<Json<Value>>;
 
 /// An HTTP status and a short reason. The programs turn the reason into words.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct Error(pub StatusCode, pub &'static str);
 
 pub const AUTH: Error = Error(StatusCode::UNAUTHORIZED, "authentication_required");

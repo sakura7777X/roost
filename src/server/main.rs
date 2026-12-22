@@ -1,9 +1,11 @@
 //! `roost-server`: the service on our own host, and its administrator's commands.
+mod access;
 mod admin;
 mod auth;
 mod creds;
 mod db;
 mod host;
+mod hub;
 
 use std::{
     path::{Path, PathBuf},
@@ -22,10 +24,11 @@ use serde_json::{Value, json};
 use shared::{
     APP, VERSION,
     api::Login,
-    cli::{self, DeskCommand},
+    cli::{self, DeskCommand, MachineCommand},
     creds::Desk,
     private_dir, setting, site_url,
 };
+use tokio::sync::{Semaphore, broadcast};
 use url::Url;
 
 #[derive(Parser)]
@@ -66,8 +69,34 @@ enum Command {
         #[arg(long, default_value_t = 8790)]
         port: u16,
     },
+    /// 看申请、批准、拒绝、撤销
+    Access {
+        #[command(subcommand)]
+        action: Option<AccessCommand>,
+    },
+    #[command(flatten)]
+    Machine(MachineCommand),
     #[command(flatten)]
     Desk(DeskCommand),
+}
+
+#[derive(Subcommand)]
+enum AccessCommand {
+    List,
+    /// 批准；从现在起算时长
+    Approve {
+        id: i64,
+        /// 改成多少分钟；不写就按申请的来
+        #[arg(long)]
+        minutes: Option<i64>,
+    },
+    Deny {
+        id: i64,
+    },
+    /// 收回已经批准的，正在用的会话马上断开
+    Revoke {
+        id: i64,
+    },
 }
 
 #[derive(Subcommand)]
@@ -134,6 +163,10 @@ struct App {
     site: String,
     challenges: Arc<auth::Challenges>,
     host_key: Arc<str>,
+    hub: Arc<Mutex<hub::Hub>>,
+    kills: broadcast::Sender<hub::Kill>,
+    /// Sessions at the same time.
+    slots: Arc<Semaphore>,
 }
 
 #[tokio::main]
@@ -145,6 +178,12 @@ async fn main() -> Result<()> {
         .unwrap_or_else(|| "data".into());
     match args.command {
         Command::Serve { origin, port } => serve(&data, &origin, port).await,
+        Command::Machine(command) => cli::machine(Login::Host(data), command, args.json).await,
+        Command::Access { action } => {
+            let list = decide(&data, action.unwrap_or(AccessCommand::List)).await?;
+            cli::print(&list, args.json, cli::show_access);
+            Ok(())
+        }
         Command::Desk(command) => cli::desk(&desk(&data).await?, command, args.json).await,
         command => {
             let done = admin::execute(&data, command).await?;
@@ -168,11 +207,28 @@ async fn desk(data: &Path) -> Result<Desk> {
     Ok(Desk::new(home, login, creds))
 }
 
+async fn decide(data: &Path, action: AccessCommand) -> Result<Value> {
+    let api = Login::Host(data.into()).connect().await?;
+    let (id, decision, minutes) = match action {
+        AccessCommand::List => return Ok(api.get("access", "查申请").await?),
+        AccessCommand::Approve { id, minutes } => (id, "approve", minutes),
+        AccessCommand::Deny { id } => (id, "deny", None),
+        AccessCommand::Revoke { id } => (id, "revoke", None),
+    };
+    let route = format!("access/{id}/{decision}");
+    let settled = api.post(&route, json!({"minutes":minutes}), "处理申请");
+    Ok(json!([settled.await?]))
+}
+
 async fn serve(data: &Path, origin: &str, port: u16) -> Result<()> {
     let site = site_url(origin)?;
     let prefix = Url::parse(&site)?.path().trim_end_matches('/').to_owned();
     let _lock = admin::lock(data)?;
     let conn = db::open(data, false)?;
+    conn.execute(
+        "UPDATE remote_sessions SET ended=unixepoch(),outcome='server_restart' WHERE ended IS NULL",
+        [],
+    )?;
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port))
         .await
         .with_context(|| format!("端口 {port} 用不了"))?;
@@ -181,6 +237,9 @@ async fn serve(data: &Path, origin: &str, port: u16) -> Result<()> {
         site: site.clone(),
         challenges: Default::default(),
         host_key: host::announce(data, listener.local_addr()?.port(), &prefix)?.into(),
+        hub: Default::default(),
+        kills: broadcast::channel(64).0,
+        slots: Arc::new(Semaphore::new(64)),
     };
     let api = Router::new()
         .route("/health", get(async || Json(json!({"version":VERSION}))))
@@ -188,7 +247,17 @@ async fn serve(data: &Path, origin: &str, port: u16) -> Result<()> {
         .route("/challenge", post(auth::challenge))
         .route("/session", post(auth::login))
         .route("/creds", get(creds::mine))
+        .route("/devices", get(hub::devices))
+        .route("/access", get(access::mine).post(access::ask))
+        .route("/access/{id}/cancel", post(access::cancel))
+        .route("/link", get(hub::link))
+        .route("/remote/open", get(hub::open))
+        .route("/remote/accept/{session}", get(hub::accept))
         .route("/host/creds", get(host::creds))
+        .route("/host/devices", get(hub::host_devices))
+        .route("/host/access", get(access::all))
+        .route("/host/access/{id}/{decision}", post(access::decide))
+        .route("/host/remote/open", get(hub::host_open))
         .layer(DefaultBodyLimit::max(65536))
         .with_state(app);
     let router = Router::new().nest(&format!("{prefix}/api/v1"), api);

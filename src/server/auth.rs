@@ -26,9 +26,11 @@ pub fn secret() -> String {
     format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())
 }
 
-/// Whose computer is behind a request.
+/// The computer behind a request, and whose it is.
+#[derive(Clone)]
 pub struct Actor {
     pub name: String,
+    pub device: i64,
 }
 
 pub fn bearer(h: &HeaderMap) -> Option<&str> {
@@ -40,11 +42,16 @@ pub fn bearer(h: &HeaderMap) -> Option<&str> {
 
 pub fn actor(db: &Connection, h: &HeaderMap) -> Result<Actor> {
     db.query_row(
-        "SELECT m.name FROM sessions s JOIN devices d ON d.id=s.device
+        "SELECT m.name,d.id FROM sessions s JOIN devices d ON d.id=s.device
          JOIN members m ON m.name=d.member
          WHERE s.hash=? AND s.expires>unixepoch() AND d.active=1 AND m.enabled=1",
         [digest(bearer(h).ok_or(AUTH)?)],
-        |r| Ok(Actor { name: r.get(0)? }),
+        |r| {
+            Ok(Actor {
+                name: r.get(0)?,
+                device: r.get(1)?,
+            })
+        },
     )
     .optional()?
     .ok_or(AUTH)

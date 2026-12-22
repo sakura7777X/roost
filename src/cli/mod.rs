@@ -1,4 +1,10 @@
 //! The commands both programs offer, and how their results read in a terminal.
+mod access;
+mod machine;
+
+pub use access::show_access;
+pub use machine::{MachineCommand, machine};
+
 use std::{io::Read, path::PathBuf};
 
 use anyhow::{Context, Result};
@@ -283,6 +289,10 @@ fn show_check(v: &Value) -> String {
             "文件「{}」传好了但卡片没发出去，运行 {APP} put --retry 补发\n",
             word(name)
         );
+    }
+    // Settled requests are history; `access` still shows them.
+    for g in items(&v["access"]).filter(|g| matches!(word(&g["status"]), "pending" | "approved")) {
+        out += &format!("申请　{}", access::line(g));
     }
     if let Some(error) = v["access"]["error"].as_str() {
         out += &format!("申请情况查不到：{error}\n");

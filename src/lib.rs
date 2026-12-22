@@ -21,6 +21,10 @@ pub mod creds;
 pub mod discord;
 pub mod enroll;
 pub mod files;
+pub mod policy;
+pub mod remote;
+pub mod telemetry;
+pub mod terminal;
 pub mod tg;
 
 /// The project's name. Directories, environment variables, the SSH prefix, signatures
@@ -41,6 +45,12 @@ pub fn now() -> i64 {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs() as i64
+}
+
+/// Debug builds can be told that one side ("server" or "daemon") sleeps through the end of
+/// a visit, which is how the tests prove that the other side alone is enough.
+pub fn oversleeps(side: &str) -> bool {
+    cfg!(debug_assertions) && setting("TEST_OVERSLEEP").as_deref() == Some(side)
 }
 
 /// A name that is a single, ordinary file name on every system.
