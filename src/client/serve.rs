@@ -269,6 +269,7 @@ type Master = Box<dyn portable_pty::MasterPty + Send>;
 /// Ends a terminal's shell, and whatever runs in its foreground, when dropped.
 struct Hangup {
     master: Master,
+    #[cfg(unix)]
     shell: Option<u32>,
     killer: Box<dyn portable_pty::ChildKiller + Send + Sync>,
 }
@@ -325,6 +326,7 @@ async fn shell(args: &Value, guest: &str, tx: &mut Tx, rx: &mut Rx) -> Last {
     let mut writer = pair.master.take_writer().map_err(|_| "failed")?;
     let terminal = Hangup {
         master: pair.master,
+        #[cfg(unix)]
         shell: child.process_id(),
         killer: child.clone_killer(),
     };
