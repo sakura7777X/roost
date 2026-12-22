@@ -60,7 +60,9 @@ fn one_board_message_that_stays_current_and_alerts_on_changes() {
         (texts(&site, "告警").len() == 1).then_some(())
     });
     assert!(texts(&site, "告警")[0].contains("**kai**（kai） 离线了"));
-    // Neither time nor a restart of the server repeats it.
+    // Neither time nor a restart of the server repeats it. (Being stopped between saying it
+    // and writing that down would: twice is better than never.)
+    std::thread::sleep(std::time::Duration::from_secs(2));
     site.stop();
     site.start();
     std::thread::sleep(std::time::Duration::from_secs(6));

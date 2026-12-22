@@ -8,6 +8,7 @@ use std::{
     net::{TcpListener, TcpStream},
     path::{Path, PathBuf},
     process::{Child, Command, Output, Stdio},
+    sync::atomic::{AtomicU16, Ordering},
     thread,
     time::{Duration, Instant},
 };
@@ -21,6 +22,19 @@ fn program(name: &str) -> PathBuf {
     let tests = std::env::current_exe().unwrap();
     let bin = tests.parent().unwrap().parent().unwrap();
     bin.join(format!("{name}{}", std::env::consts::EXE_SUFFIX))
+}
+
+/// Each test process counts through its own few ports, below those the system hands out.
+/// Asking the system for a free one and closing it again lets two servers get the same.
+fn free_port() -> u16 {
+    static NEXT: AtomicU16 = AtomicU16::new(0);
+    let first = 20_000 + (std::process::id() % 800) as u16 * 15;
+    loop {
+        let port = first + NEXT.fetch_add(1, Ordering::Relaxed);
+        if TcpListener::bind(("127.0.0.1", port)).is_ok() {
+            return port;
+        }
+    }
 }
 
 pub fn success(out: Output) -> String {
@@ -91,11 +105,7 @@ impl Site {
     }
 
     pub fn unconfigured() -> Self {
-        let port = TcpListener::bind(("127.0.0.1", 0))
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
+        let port = free_port();
         Self {
             root: tempfile::tempdir().unwrap(),
             discord: Fake::start(),
@@ -163,6 +173,8 @@ impl Site {
         eventually("the server listens", 10, || {
             TcpStream::connect(("127.0.0.1", self.port)).ok()
         });
+        let ended = self.server.as_mut().unwrap().0.try_wait().unwrap();
+        assert!(ended.is_none(), "somebody else listens on {}", self.port);
     }
     /// Puts a reverse proxy in front, which adds the visitor's address as Caddy does.
     /// Call before the server starts.
