@@ -3,9 +3,9 @@ mod common;
 use std::{
     io::{Read, Write},
     net::TcpListener,
-    process::{Child, Stdio},
+    process::Stdio,
     thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use common::*;
@@ -261,7 +261,7 @@ fn commands_run_on_windows_too() {
 
 /// Starts `sleep <length>` on mia's machine from kai's, plus a child of its own.
 #[cfg(target_os = "linux")]
-fn long_command(site: &Site, length: &str) -> Child {
+fn long_command(site: &Site, length: &str) -> std::process::Child {
     let line = format!("sleep {length} & sleep {length}");
     let child = site
         .cli("kai")
@@ -277,8 +277,8 @@ fn long_command(site: &Site, length: &str) -> Child {
 
 /// The controlling side hears why, and the processes are really gone.
 #[cfg(target_os = "linux")]
-fn ends_with(child: Child, length: &str, reason: &str, within: u64) {
-    let started = Instant::now();
+fn ends_with(child: std::process::Child, length: &str, reason: &str, within: u64) {
+    let started = std::time::Instant::now();
     let out = child.wait_with_output().unwrap();
     assert!(
         started.elapsed() < Duration::from_secs(within),
@@ -583,7 +583,7 @@ fn a_terminal_works_and_ends_with_everything_in_it() {
 #[cfg(target_os = "linux")]
 #[test]
 fn ordinary_ssh_tools_work_through_the_tunnel() {
-    use std::{fs, path::Path, process::Command};
+    use std::{fs, net::TcpStream, path::Path, process::Command};
     if !["/usr/sbin/sshd", "/usr/bin/ssh", "/usr/bin/rsync"]
         .iter()
         .all(|p| Path::new(p).exists())
@@ -592,12 +592,7 @@ fn ordinary_ssh_tools_work_through_the_tunnel() {
         return;
     }
     let (site, _kai, _mia) = site();
-    let port = TcpListener::bind(("127.0.0.1", 0))
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
-        .to_string();
+    let port = free_port().to_string();
     let at = |name: &str| site.path(name).to_str().unwrap().to_owned();
     for key in ["host_key", "user_key"] {
         let args = ["-q", "-t", "ed25519", "-N", "", "-f", &at(key)];
@@ -621,6 +616,9 @@ fn ordinary_ssh_tools_work_through_the_tunnel() {
         .spawn()
         .unwrap();
     let _sshd = Running(sshd);
+    eventually("sshd listens", 10, || {
+        TcpStream::connect(format!("127.0.0.1:{port}")).ok()
+    });
     site.run("mia", &["policy", "remote", "on", "--ssh-port", &port]);
     site.grant("kai", "mia", "5");
 

@@ -17,16 +17,22 @@ pub use discord::Fake;
 use serde_json::Value;
 use shared::APP;
 
-/// Where Cargo put the programs under test.
+/// Where Cargo put the programs under test: beside the directory it gives tests to use.
 fn program(name: &str) -> PathBuf {
-    let tests = std::env::current_exe().unwrap();
-    let bin = tests.parent().unwrap().parent().unwrap();
-    bin.join(format!("{name}{}", std::env::consts::EXE_SUFFIX))
+    let target = Path::new(env!("CARGO_TARGET_TMPDIR")).parent().unwrap();
+    let profile = if cfg!(debug_assertions) {
+        "debug"
+    } else {
+        "release"
+    };
+    target
+        .join(profile)
+        .join(format!("{name}{}", std::env::consts::EXE_SUFFIX))
 }
 
 /// Each test process counts through its own few ports, below those the system hands out.
 /// Asking the system for a free one and closing it again lets two servers get the same.
-fn free_port() -> u16 {
+pub fn free_port() -> u16 {
     static NEXT: AtomicU16 = AtomicU16::new(0);
     let first = 20_000 + (std::process::id() % 800) as u16 * 15;
     loop {

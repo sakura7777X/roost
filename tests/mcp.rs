@@ -16,6 +16,8 @@ const BOTH: &str = if cfg!(windows) {
 };
 
 struct Client {
+    /// Stops the program when dropped.
+    #[cfg_attr(windows, allow(dead_code))]
     child: Running,
     stdin: ChildStdin,
     stdout: BufReader<ChildStdout>,

@@ -163,11 +163,16 @@ pub fn private_dir(path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Windows has no 0700: drop inherited entries and leave only the current user, named by
-/// SID so that localized account names do not matter.
+/// Windows has no 0700. This replaces the whole access list with one entry, for the current
+/// user, named by SID so that localized account names do not matter. `icacls` can only
+/// take away what is inherited, and leaves what a folder was given at birth.
 #[cfg(windows)]
 fn only_me(path: &Path) -> Result<()> {
-    use std::process::Command;
+    use std::{os::windows::ffi::OsStrExt, process::Command, ptr::null_mut};
+    use windows_sys::Win32::{
+        Foundation::LocalFree,
+        Security::{Authorization::*, *},
+    };
     let out = Command::new("whoami")
         .args(["/user", "/fo", "csv", "/nh"])
         .output()?;
@@ -179,12 +184,38 @@ fn only_me(path: &Path) -> Result<()> {
         .map(|s| s.trim_matches('"'))
         .filter(|s| s.starts_with("S-1-"))
         .context("whoami")?;
-    let done = Command::new("icacls")
-        .arg(path)
-        .args(["/inheritance:r", "/grant:r"])
-        .arg(format!("*{sid}:(OI)(CI)F"))
-        .output()?;
-    ensure!(done.status.success(), "icacls");
+    // Protected from inheriting; full access, passed on to files and folders inside.
+    let list: Vec<u16> = format!("D:P(A;OICI;FA;;;{sid})\0").encode_utf16().collect();
+    let path: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    let (mut parsed, mut acl) = (null_mut(), null_mut());
+    let (mut present, mut defaulted) = (0, 0);
+    // SAFETY: both strings end in zero and outlive the calls; `acl` points into `parsed`,
+    // which is freed last and only here.
+    unsafe {
+        let read = ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            list.as_ptr(),
+            SDDL_REVISION_1,
+            &mut parsed,
+            null_mut(),
+        );
+        ensure!(read != 0, std::io::Error::last_os_error());
+        let found = GetSecurityDescriptorDacl(parsed, &mut present, &mut acl, &mut defaulted);
+        // Without a list everybody would have access.
+        let done = match found != 0 && present != 0 && !acl.is_null() {
+            true => SetNamedSecurityInfoW(
+                path.as_ptr(),
+                SE_FILE_OBJECT,
+                DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+                null_mut(),
+                null_mut(),
+                acl,
+                null_mut(),
+            ),
+            false => u32::MAX,
+        };
+        LocalFree(parsed);
+        ensure!(done == 0, std::io::Error::from_raw_os_error(done as i32));
+    }
     Ok(())
 }
 
